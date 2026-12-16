@@ -325,6 +325,58 @@ class HACompanionBackupView(HomeAssistantView):
         return self.json({"ok": True, "saved_at": saved_at})
 
 
+
+class HACompanionSpeakerView(HomeAssistantView):
+    """Altavoz del reloj: HA Companion (móvil) recoge aquí los avisos pendientes
+    (poll) y confirma cómo fue la reproducción (report). Va con el token que ya
+    usa la app; hace falta permiso de control sobre la entidad del altavoz."""
+
+    url = "/api/ha_companion/speaker/{operation}"
+    name = "api:ha_companion:speaker"
+    requires_auth = True
+
+    async def post(self, request, operation):
+        import re
+        from time import monotonic
+        from aiohttp import web
+        from homeassistant.auth.permissions.const import POLICY_CONTROL
+        from homeassistant.components.http import KEY_HASS, KEY_HASS_USER
+
+        if operation not in {"poll", "report"}:
+            raise web.HTTPNotFound
+        try:
+            payload = await request.json()
+        except ValueError:
+            payload = {}
+        if not isinstance(payload, dict):
+            raise web.HTTPBadRequest
+        if operation == "report":
+            uid = payload.get("uid")
+            status = payload.get("status")
+            if (not isinstance(uid, str) or not re.fullmatch(r"[a-f0-9]{32}", uid)
+                    or status not in ("playing", "played", "failed")):
+                raise web.HTTPBadRequest
+
+        hass = request.app[KEY_HASS]
+        speakers = hass.data.get(DOMAIN, {}).get("speakers", {})
+        watch = payload.get("watch")
+        player = speakers.get(watch) if isinstance(watch, str) and watch else None
+        if player is None and len(speakers) == 1:
+            player = next(iter(speakers.values()))
+        if player is None:
+            raise web.HTTPNotFound
+        if not request[KEY_HASS_USER].permissions.check_entity(player.entity_id, POLICY_CONTROL):
+            raise web.HTTPForbidden
+
+        now = monotonic()
+        if operation == "poll":
+            result = player.queue.poll(now)
+        else:
+            player.queue.report(payload["uid"], payload["status"], now)
+            result = {"confirmed": True}
+        player.async_refresh_state()
+        return self.json(result)
+
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     """Set up HA Companion from a config entry."""
     hass.data.setdefault(DOMAIN, {})
@@ -442,6 +494,10 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         hass.data[DOMAIN]["backup_view_registered"] = True
 
     # Resumen de energía de hoy para la pantalla Energía del reloj.
+    if not hass.data[DOMAIN].get("speaker_view_registered"):
+        hass.http.register_view(HACompanionSpeakerView())
+        hass.data[DOMAIN]["speaker_view_registered"] = True
+
     if not hass.data[DOMAIN].get("energy_view_registered"):
         hass.http.register_view(HACompanionEnergyView())
         hass.data[DOMAIN]["energy_view_registered"] = True
@@ -504,13 +560,13 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         async_track_state_change_event(hass, [master_sensor_id], _guardar)
     )
 
-    await hass.config_entries.async_forward_entry_setups(entry, ["sensor", "binary_sensor", "device_tracker"])
+    await hass.config_entries.async_forward_entry_setups(entry, ["sensor", "binary_sensor", "device_tracker", "media_player"])
     return True
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     """Unload a config entry."""
-    unload_ok = await hass.config_entries.async_unload_platforms(entry, ["sensor", "binary_sensor", "device_tracker"])
+    unload_ok = await hass.config_entries.async_unload_platforms(entry, ["sensor", "binary_sensor", "device_tracker", "media_player"])
     if unload_ok:
         hass.data[DOMAIN].pop(entry.entry_id)
     return unload_ok

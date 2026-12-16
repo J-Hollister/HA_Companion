@@ -18,6 +18,11 @@
         }
     },
     "entity": {
+        "media_player": {
+            "speaker": {
+                "name": "Altoparlante"
+            }
+        },
         "sensor": {
             "battery": {
                 "name": "Batteria"

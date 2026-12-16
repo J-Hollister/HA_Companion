@@ -18,6 +18,11 @@
         }
     },
     "entity": {
+        "media_player": {
+            "speaker": {
+                "name": "Динамик"
+            }
+        },
         "sensor": {
             "battery": {
                 "name": "Батарея"

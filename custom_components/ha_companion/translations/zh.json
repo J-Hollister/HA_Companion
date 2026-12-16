@@ -18,6 +18,11 @@
         }
     },
     "entity": {
+        "media_player": {
+            "speaker": {
+                "name": "扬声器"
+            }
+        },
         "sensor": {
             "battery": {
                 "name": "电池"
